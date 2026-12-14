@@ -247,7 +247,7 @@ fn prompt_text(text: &str) -> GetPromptResult {
 mod tests {
     use rmcp::handler::server::ServerHandler;
 
-    use crate::models::GateKind;
+    use crate::models::{GateKind, InspectView, NoteKind, ReflectPurpose};
 
     use super::*;
 
@@ -283,6 +283,187 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(gate.structured_content.unwrap()["ready"], false);
+    }
+
+    #[tokio::test]
+    async fn inspect_returns_object_structured_content_for_every_view() {
+        let server = RuminateServer::new();
+        server
+            .ruminate(Parameters(ThoughtInput {
+                thought: "one".to_string(),
+                thought_number: 1,
+                total_thoughts: 1,
+                is_revision: None,
+                revises_thought: None,
+                branch_from_thought: None,
+                branch_id: None,
+                needs_more_thoughts: None,
+                next_thought_needed: true,
+                mode: None,
+                tags: vec![],
+                status: None,
+                confidence: None,
+            }))
+            .await
+            .unwrap();
+        server
+            .ruminate_note(Parameters(NoteInput {
+                kind: NoteKind::Decision,
+                text: "decision".to_string(),
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+        server
+            .ruminate_checkpoint(Parameters(CheckpointInput {
+                summary: "checkpoint".to_string(),
+                open_questions: vec![],
+                next_steps: vec![],
+                status: None,
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+        server
+            .ruminate_gate(Parameters(GateInput {
+                gate: GateKind::Plan,
+                checks: vec![],
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+
+        for (view, key) in [
+            (InspectView::Timeline, "timeline"),
+            (InspectView::Notes, "notes"),
+            (InspectView::Checkpoints, "checkpoints"),
+            (InspectView::Gates, "gates"),
+        ] {
+            let result = server
+                .ruminate_inspect(Parameters(InspectInput { view, limit: None }))
+                .await
+                .unwrap();
+            let structured = result
+                .structured_content
+                .expect("inspect must set structuredContent");
+            assert!(
+                structured.is_object(),
+                "{key} view structuredContent must be a JSON object per the \
+                 MCP structured content contract"
+            );
+            assert!(
+                structured[key].is_array(),
+                "{key} records must live under the {key:?} key"
+            );
+            assert_eq!(
+                structured[key].as_array().unwrap().len(),
+                1,
+                "{key} payload length"
+            );
+
+            let blocks = serde_json::to_value(&result.content).unwrap();
+            let text = blocks[0]["text"]
+                .as_str()
+                .expect("text content block carries JSON text");
+            let parsed: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                parsed, structured,
+                "text content must mirror structuredContent"
+            );
+        }
+
+        let summary = server
+            .ruminate_inspect(Parameters(InspectInput {
+                view: InspectView::Summary,
+                limit: None,
+            }))
+            .await
+            .unwrap();
+        let structured = summary
+            .structured_content
+            .expect("summary structuredContent");
+        assert!(structured.is_object());
+        assert_eq!(structured["notes"], 1);
+    }
+
+    #[tokio::test]
+    async fn every_tool_sets_object_structured_content() {
+        let server = RuminateServer::new();
+        let thought = server
+            .ruminate(Parameters(ThoughtInput {
+                thought: "t".to_string(),
+                thought_number: 1,
+                total_thoughts: 1,
+                is_revision: None,
+                revises_thought: None,
+                branch_from_thought: None,
+                branch_id: None,
+                needs_more_thoughts: None,
+                next_thought_needed: false,
+                mode: None,
+                tags: vec![],
+                status: None,
+                confidence: None,
+            }))
+            .await
+            .unwrap();
+        let note = server
+            .ruminate_note(Parameters(NoteInput {
+                kind: NoteKind::Assumption,
+                text: "n".to_string(),
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+        let checkpoint = server
+            .ruminate_checkpoint(Parameters(CheckpointInput {
+                summary: "c".to_string(),
+                open_questions: vec![],
+                next_steps: vec![],
+                status: None,
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+        let gate = server
+            .ruminate_gate(Parameters(GateInput {
+                gate: GateKind::Release,
+                checks: vec![],
+                tags: vec![],
+            }))
+            .await
+            .unwrap();
+        let inspect = server
+            .ruminate_inspect(Parameters(InspectInput {
+                view: InspectView::Notes,
+                limit: None,
+            }))
+            .await
+            .unwrap();
+        let reflect = server
+            .ruminate_reflect(Parameters(ReflectInput {
+                purpose: ReflectPurpose::Summarize,
+                input: "x".to_string(),
+            }))
+            .await
+            .unwrap();
+
+        for (name, result) in [
+            ("ruminate", thought),
+            ("ruminate_note", note),
+            ("ruminate_checkpoint", checkpoint),
+            ("ruminate_gate", gate),
+            ("ruminate_inspect", inspect),
+            ("ruminate_reflect", reflect),
+        ] {
+            let structured = result
+                .structured_content
+                .expect("{name} must set structuredContent");
+            assert!(
+                structured.is_object(),
+                "{name} structuredContent must be a JSON object, got {structured}"
+            );
+        }
     }
 
     #[test]

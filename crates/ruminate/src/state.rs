@@ -81,12 +81,19 @@ impl RuminateState {
         record
     }
 
+    /// Returns the requested view as a JSON value that is always an object.
+    ///
+    /// List views wrap their records under a single key named after the view
+    /// (`{"notes": [...]}`, `{"timeline": [...]}`, ...) because MCP clients
+    /// following the structured-content contract reject array-valued
+    /// `structuredContent`; a record shape keeps every client happy. See
+    /// issue #1.
     pub fn inspect(&self, view: InspectView, limit: Option<usize>) -> serde_json::Value {
         match view {
-            InspectView::Timeline => limited_value(&self.timeline, limit),
-            InspectView::Notes => limited_value(&self.notes, limit),
-            InspectView::Checkpoints => limited_value(&self.checkpoints, limit),
-            InspectView::Gates => limited_value(&self.gates, limit),
+            InspectView::Timeline => limited_object("timeline", &self.timeline, limit),
+            InspectView::Notes => limited_object("notes", &self.notes, limit),
+            InspectView::Checkpoints => limited_object("checkpoints", &self.checkpoints, limit),
+            InspectView::Gates => limited_object("gates", &self.gates, limit),
             InspectView::Summary => {
                 serde_json::to_value(self.summary()).expect("summary serializes")
             }
@@ -124,13 +131,21 @@ fn has_evidence(evidence: Option<&str>) -> bool {
     evidence.is_some_and(|value| !value.trim().is_empty())
 }
 
-fn limited_value<T>(items: &[T], limit: Option<usize>) -> serde_json::Value
+/// Serializes the newest at most `limit` records into the single-key JSON
+/// object `{ "<key>": [ ... ] }`, keeping inspect output record-shaped for
+/// MCP `structuredContent` (issue #1).
+fn limited_object<T>(key: &str, items: &[T], limit: Option<usize>) -> serde_json::Value
 where
-    T: Clone + Serialize,
+    T: Serialize,
 {
     let limit = limit.unwrap_or(items.len()).min(items.len());
     let start = items.len().saturating_sub(limit);
-    serde_json::to_value(&items[start..]).expect("records serialize")
+    let mut records = serde_json::Map::new();
+    records.insert(
+        key.to_string(),
+        serde_json::to_value(&items[start..]).expect("records serialize"),
+    );
+    serde_json::Value::Object(records)
 }
 
 #[cfg(test)]
@@ -285,38 +300,44 @@ mod tests {
             tags: vec![],
         });
 
-        assert_eq!(
-            state
-                .inspect(InspectView::Timeline, None)
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            state
-                .inspect(InspectView::Notes, None)
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            state
-                .inspect(InspectView::Checkpoints, None)
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            state
-                .inspect(InspectView::Gates, None)
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        // MCP structured content must be a JSON object (record), never a bare
+        // array: clients that follow the structured-content contract reject
+        // array-valued structuredContent (issue #1). List views therefore
+        // wrap their records under a single key named after the view.
+        for (view, key) in [
+            (InspectView::Timeline, "timeline"),
+            (InspectView::Notes, "notes"),
+            (InspectView::Checkpoints, "checkpoints"),
+            (InspectView::Gates, "gates"),
+        ] {
+            let value = state.inspect(view, None);
+            assert!(value.is_object(), "{view:?} view must return an object");
+            assert!(
+                value[key].is_array(),
+                "{view:?} records must live under the {key:?} key"
+            );
+            assert_eq!(value[key].as_array().unwrap().len(), 1, "{key:?} payload");
+        }
         assert_eq!(state.inspect(InspectView::Summary, None)["notes"], 1);
+    }
+
+    #[test]
+    fn inspect_list_views_keep_newest_records_within_limit() {
+        let mut state = RuminateState::default();
+        for text in ["first", "second", "third"] {
+            state.add_note(NoteInput {
+                kind: NoteKind::Finding,
+                text: text.to_string(),
+                tags: vec![],
+            });
+        }
+
+        let value = state.inspect(InspectView::Notes, Some(2));
+        let notes = value["notes"].as_array().expect("notes array under key");
+        let texts: Vec<&str> = notes
+            .iter()
+            .map(|note| note["text"].as_str().expect("note text"))
+            .collect();
+        assert_eq!(texts, ["second", "third"]);
     }
 }
