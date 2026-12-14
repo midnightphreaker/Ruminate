@@ -98,6 +98,21 @@ The original `ruminate` response shape is preserved:
 }
 ```
 
+The `ruminate_inspect` list views (`timeline`, `notes`, `checkpoints`, and `gates`) return a single-key JSON object holding at most `limit` newest records, so their `structuredContent` stays compatible with MCP clients that require record-shaped structured content:
+
+```json
+{
+  "notes": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "kind": "decision",
+      "text": "Rust implementation",
+      "tags": ["migration"]
+    }
+  ]
+}
+```
+
 ### Prompts
 
 | Prompt | Purpose |
