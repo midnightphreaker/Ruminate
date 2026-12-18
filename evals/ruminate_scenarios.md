@@ -17,7 +17,7 @@ Use these scenarios with MCP Inspector or an MCP client pointed at `/mcp`.
 3. Decision comparison
    - Add two comparison notes and one decision note.
    - Inspect notes with `limit: 2`.
-   - Expect only the two newest notes in insertion order.
+   - Expect the `notes` object to hold only the two newest notes in insertion order.
 
 4. Verification gate failure
    - Add a verification gate with a passing check that has no evidence.

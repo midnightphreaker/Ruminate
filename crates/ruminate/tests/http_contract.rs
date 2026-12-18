@@ -141,3 +141,44 @@ async fn workflow_records_are_session_isolated() {
     second.cancel().await.unwrap();
     handle.abort();
 }
+
+#[tokio::test]
+async fn inspect_list_views_are_objects_over_the_wire() {
+    let (url, handle) = spawn_app().await;
+    let client = connect(&url).await;
+
+    call(
+        &client,
+        "ruminate_note",
+        json!({
+            "kind": "decision",
+            "text": "wire format",
+            "tags": []
+        }),
+    )
+    .await;
+
+    // Reproduces issue #1: note then inspect notes with a limit, exactly the
+    // sequence DSH ran when it rejected the array-valued structuredContent.
+    let notes = call(
+        &client,
+        "ruminate_inspect",
+        json!({ "view": "notes", "limit": 2 }),
+    )
+    .await;
+    assert!(
+        notes.is_object(),
+        "structuredContent must be a JSON object per the MCP structured \
+         content contract, got {notes}"
+    );
+    assert_eq!(
+        notes["notes"]
+            .as_array()
+            .expect("notes array under key")
+            .len(),
+        1
+    );
+
+    client.cancel().await.unwrap();
+    handle.abort();
+}
